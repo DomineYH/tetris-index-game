@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tetris - Single File</title>
+  <style>
+    :root { --bg:#0f1220; --panel:#171b2f; --text:#e6ebff; --muted:#a6b0d8; --accent:#6ea8ff; }
+    *{box-sizing:border-box} body{margin:0;background:radial-gradient(circle at top,#1a2140,#0b0f1d);color:var(--text);font-family:Inter,system-ui,Arial,sans-serif}
+    .wrap{max-width:980px;margin:24px auto;padding:16px;display:grid;grid-template-columns:1fr 300px;gap:16px}
+    .card{background:var(--panel);border:1px solid #2a3155;border-radius:14px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    canvas{display:block;background:#0a0d18;border-radius:8px;border:1px solid #2a3155;max-width:100%;height:auto}
+    .title{font-size:1.2rem;font-weight:700;margin:0 0 10px}
+    .stat{display:flex;justify-content:space-between;margin:6px 0;color:var(--muted)}
+    .stat b{color:var(--text)}
+    .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    button{background:#2a3668;color:#fff;border:none;border-radius:9px;padding:9px 12px;cursor:pointer}
+    button:hover{filter:brightness(1.1)}
+    .mini{width:100px;height:100px}
+    .kbd{background:#263158;border-radius:6px;padding:1px 6px;border:1px solid #3a4a83;color:#d7e3ff}
+    .muted{color:var(--muted);font-size:.92rem;line-height:1.5}
+    @media (max-width:860px){.wrap{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="card">
+      <h1 class="title">Tetris</h1>
+      <canvas id="board" width="300" height="600" aria-label="Tetris board"></canvas>
+      <p class="muted">Controls: <span class="kbd">←</span>/<span class="kbd">→</span> 이동, <span class="kbd">↓</span> 소프트드랍, <span class="kbd">↑</span> 회전, <span class="kbd">Space</span> 하드드랍, <span class="kbd">C</span> 홀드, <span class="kbd">P</span> 일시정지</p>
+    </section>
+
+    <aside class="card">
+      <div class="stat"><span>점수</span><b id="score">0</b></div>
+      <div class="stat"><span>라인</span><b id="lines">0</b></div>
+      <div class="stat"><span>레벨</span><b id="level">1</b></div>
+      <hr style="border-color:#2a3155">
+      <div class="row">
+        <div>
+          <div class="muted">NEXT</div>
+          <canvas id="next" class="mini" width="100" height="100"></canvas>
+        </div>
+        <div>
+          <div class="muted">HOLD</div>
+          <canvas id="hold" class="mini" width="100" height="100"></canvas>
+        </div>
+      </div>
+      <hr style="border-color:#2a3155">
+      <div class="row">
+        <button id="pauseBtn">Pause (P)</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+      <p id="state" class="muted">Ready.</p>
+    </aside>
+  </div>
+
+  <script>
+    const COLS=10, ROWS=20, BLOCK=30;
+    const COLORS={I:'#42d4f5',O:'#f7e26b',T:'#b27cff',S:'#64d88f',Z:'#ff6b7d',J:'#6ea8ff',L:'#ffb86b'};
+    const SHAPES={
+      I:[[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+      O:[[1,1],[1,1]],
+      T:[[0,1,0],[1,1,1],[0,0,0]],
+      S:[[0,1,1],[1,1,0],[0,0,0]],
+      Z:[[1,1,0],[0,1,1],[0,0,0]],
+      J:[[1,0,0],[1,1,1],[0,0,0]],
+      L:[[0,0,1],[1,1,1],[0,0,0]]
+    };
+    const SCORE=[0,100,300,500,800];
+
+    const boardCv=document.getElementById('board'), bctx=boardCv.getContext('2d');
+    const nextCv=document.getElementById('next'), nctx=nextCv.getContext('2d');
+    const holdCv=document.getElementById('hold'), hctx=holdCv.getContext('2d');
+    const scoreEl=document.getElementById('score'), linesEl=document.getElementById('lines'), levelEl=document.getElementById('level'), stateEl=document.getElementById('state');
+
+    let board, bag, current, next, hold=null, holdLocked=false;
+    let score=0, lines=0, level=1, dropCounter=0, last=0, paused=false, gameOver=false;
+
+    function makeBoard(){ return Array.from({length:ROWS},()=>Array(COLS).fill(0)); }
+    function copy(m){ return m.map(r=>[...r]); }
+    function rotate(m){ const N=m.length; const r=Array.from({length:N},()=>Array(N).fill(0)); for(let y=0;y<N;y++) for(let x=0;x<N;x++) r[x][N-1-y]=m[y][x]; return r; }
+    function randBag(){ const a=['I','O','T','S','Z','J','L']; for(let i=a.length-1;i>0;i--){const j=(Math.random()*(i+1))|0; [a[i],a[j]]=[a[j],a[i]];} return a; }
+    function pull(){ if(!bag.length) bag=randBag(); return bag.pop(); }
+    function spawn(type){ const m=copy(SHAPES[type]); return {type,matrix:m,x:((COLS-m[0].length)/2)|0,y:0}; }
+    function collides(p){ for(let y=0;y<p.matrix.length;y++) for(let x=0;x<p.matrix[y].length;x++) if(p.matrix[y][x]){ const nx=p.x+x, ny=p.y+y; if(nx<0||nx>=COLS||ny>=ROWS|| (ny>=0&&board[ny][nx])) return true; } return false; }
+    function merge(){ current.matrix.forEach((r,y)=>r.forEach((v,x)=>{ if(v){ const by=current.y+y; if(by>=0) board[by][current.x+x]=current.type; }})); }
+    function clearLines(){ let c=0; outer: for(let y=ROWS-1;y>=0;y--){ for(let x=0;x<COLS;x++) if(!board[y][x]) continue outer; board.splice(y,1); board.unshift(Array(COLS).fill(0)); c++; y++; } if(c){ lines+=c; score+=SCORE[c]*level; level=1+Math.floor(lines/10);} }
+    function stepDown(){ current.y++; if(collides(current)){ current.y--; merge(); clearLines(); holdLocked=false; current=next; next=spawn(pull()); if(collides(current)){ gameOver=true; stateEl.textContent='Game Over. Reset to play again.'; } } }
+    function hardDrop(){ while(!collides(current)){ current.y++; score+=2; } current.y--; stepDown(); }
+    function move(dx){ current.x+=dx; if(collides(current)) current.x-=dx; }
+    function softDrop(){ current.y++; if(collides(current)) current.y--; else score+=1; }
+    function tryRotate(){ const old=current.matrix; const r=rotate(current.matrix); const kicks=[0,-1,1,-2,2]; current.matrix=r; for(const k of kicks){ current.x+=k; if(!collides(current)) return; current.x-=k; } current.matrix=old; }
+    function holdPiece(){ if(holdLocked) return; const t=current.type; if(!hold){ hold=t; current=next; next=spawn(pull()); } else { current=spawn(hold); hold=t; } holdLocked=true; }
+
+    function drawCell(ctx,x,y,color,size){ ctx.fillStyle=color; ctx.fillRect(x*size,y*size,size,size); ctx.strokeStyle='rgba(0,0,0,.25)'; ctx.strokeRect(x*size,y*size,size,size); }
+    function drawBoard(){ bctx.clearRect(0,0,boardCv.width,boardCv.height); for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++) if(board[y][x]) drawCell(bctx,x,y,COLORS[board[y][x]],BLOCK);
+      current.matrix.forEach((r,y)=>r.forEach((v,x)=>{ if(v) drawCell(bctx,current.x+x,current.y+y,COLORS[current.type],BLOCK);})); }
+    function drawMini(ctx,piece){ ctx.clearRect(0,0,100,100); if(!piece) return; const m=SHAPES[piece], s=20; const ox=((5-m[0].length)/2)*s, oy=((5-m.length)/2)*s; m.forEach((r,y)=>r.forEach((v,x)=>{ if(v){ ctx.fillStyle=COLORS[piece]; ctx.fillRect(ox+x*s,oy+y*s,s,s); ctx.strokeStyle='rgba(0,0,0,.25)'; ctx.strokeRect(ox+x*s,oy+y*s,s,s);} })); }
+    function updateHUD(){ scoreEl.textContent=score; linesEl.textContent=lines; levelEl.textContent=level; stateEl.textContent= paused ? 'Paused' : (gameOver?'Game Over. Reset to play again.':'Running'); }
+    function interval(){ return Math.max(90, 800-(level-1)*65); }
+
+    function loop(t=0){ const dt=t-last; last=t; if(!paused&&!gameOver){ dropCounter+=dt; if(dropCounter>interval()){ stepDown(); dropCounter=0; } } drawBoard(); drawMini(nctx,next.type); drawMini(hctx,hold); updateHUD(); requestAnimationFrame(loop); }
+    function togglePause(){ if(gameOver) return; paused=!paused; }
+    function reset(){ board=makeBoard(); bag=[]; score=0; lines=0; level=1; paused=false; gameOver=false; hold=null; holdLocked=false; current=spawn(pull()); next=spawn(pull()); dropCounter=0; last=0; stateEl.textContent='Running'; }
+
+    document.addEventListener('keydown',e=>{ const k=e.key; if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp',' ','c','C','p','P'].includes(k)) e.preventDefault(); if(gameOver && k!=='r' && k!=='R') return;
+      if(k==='ArrowLeft') move(-1); else if(k==='ArrowRight') move(1); else if(k==='ArrowDown') softDrop(); else if(k==='ArrowUp') tryRotate(); else if(k===' ') hardDrop(); else if(k==='c'||k==='C') holdPiece(); else if(k==='p'||k==='P') togglePause(); else if(k==='r'||k==='R') reset();
+    });
+    document.getElementById('pauseBtn').onclick=togglePause;
+    document.getElementById('resetBtn').onclick=reset;
+
+    reset();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
